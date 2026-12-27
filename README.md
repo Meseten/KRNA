@@ -485,11 +485,11 @@ where its gradient-assisted search fits, not as a universal winner.
   found no clamping effect; larger ZDT/CEC-MO studies remain open.
 - The ML tuner benchmark is one small dataset and a single run; it is a smoke
   check, not a broad study.
-- The docs site builds cleanly locally and a GitHub Pages workflow is added;
-  public hosting needs a push to `main` and Pages enabled with source "GitHub
-  Actions" in the repository settings.
-- Version 1.2.0 is the current release (tag `v1.2.0`); the docs site needs
-  GitHub Pages enabled after the push to `main`.
+- The docs site builds cleanly locally and the GitHub Pages workflow build
+  succeeds, but the deploy job fails until GitHub Pages is enabled in the
+  repository settings with source "GitHub Actions".
+- Version 1.2.0 is committed, tagged `v1.2.0`, pushed to `main`, and published
+  on PyPI (`https://pypi.org/project/krna/1.2.0/`).
 
 ## Ablation studies and stronger opponents
 
