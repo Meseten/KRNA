@@ -6,11 +6,13 @@ scalarized gradient.
 """
 
 from __future__ import annotations
+
 import unittest
+
 import numpy as np
 
-from krna.benchmarks import summarize_comparison
 from krna import MOSKROA
+from krna.benchmarks import summarize_comparison
 from krna.mo_benchmarks import zdt1
 
 
@@ -37,10 +39,53 @@ class TestSummarizeComparison(unittest.TestCase):
         stats = summarize_comparison(skroa, pso)
         self.assertEqual(stats["verdict"], "PSO significantly better")
 
-    def test_too_few_trials_is_inconclusive_not_fabricated(self) -> None:
+    def test_small_samples_use_exact_test(self) -> None:
         stats = summarize_comparison(np.array([1.0, 2.0]), np.array([3.0, 4.0]))
+        self.assertTrue(np.isfinite(stats["p_value"]))
+        self.assertEqual(stats["verdict"], "no significant difference")
+
+    def test_empty_samples_are_inconclusive_not_fabricated(self) -> None:
+        stats = summarize_comparison(np.array([]), np.array([]))
         self.assertEqual(stats["verdict"], "inconclusive")
         self.assertTrue(np.isnan(stats["p_value"]))
+
+
+class TestBenchmarkRunners(unittest.TestCase):
+
+    def test_scipy_de_counts_evaluations_and_records_curve(self) -> None:
+        try:
+            from krna import benchmarks as bm
+        except ImportError:
+            self.skipTest("package import failed")
+        if not bm._HAS_SCIPY:
+            self.skipTest("scipy not installed")
+        res = bm.run_one(
+            "SciPy-DE",
+            bm.rastrigin,
+            (-5.12, 5.12),
+            dim=3,
+            n_agents=12,
+            max_iters=5,
+            seed=1000,
+        )
+        self.assertGreater(res["total_evals"], 0)
+        self.assertGreaterEqual(len(res["convergence_curve"]), 1)
+
+    def test_cma_reports_total_evals(self) -> None:
+        from krna import benchmarks as bm
+
+        if not bm._HAS_CMA:
+            self.skipTest("cma not installed")
+        res = bm.run_one(
+            "CMA-ES",
+            bm.rastrigin,
+            (-5.12, 5.12),
+            dim=3,
+            n_agents=10,
+            max_iters=5,
+            seed=1000,
+        )
+        self.assertEqual(res["total_evals"], 50)
 
 
 class TestMOSKROABoundsAwareGradient(unittest.TestCase):

@@ -22,6 +22,9 @@ htmlcov/
 # Experiment outputs (regenerable via `krna benchmark` / `krna mo-benchmark`)
 results/
 
+# Built documentation site
+site/
+
 # Editors / OS
 .vscode/
 .idea/

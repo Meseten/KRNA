@@ -7,13 +7,15 @@ and Culm-Abortion operators.
 """
 
 from __future__ import annotations
+
 import unittest
+
 import numpy as np
 
 from krna.operators import (
-    levy_flight_step,
+    apply_culm_abortion,
     apply_sympodial_clamping,
-    apply_culm_abortion
+    levy_flight_step,
 )
 
 
@@ -44,6 +46,14 @@ class TestLevyFlightStep(unittest.TestCase):
             
         with self.assertRaises(ValueError):
             levy_flight_step(shape=(10, 2), beta=2.5, rng=self.rng)
+
+    def test_invalid_shape_and_scale_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            levy_flight_step(shape=(), rng=self.rng)
+        with self.assertRaises(ValueError):
+            levy_flight_step(shape=(10, 0), rng=self.rng)
+        with self.assertRaises(ValueError):
+            levy_flight_step(shape=(10, 2), scale=-1.0, rng=self.rng)
 
     def test_scale_parameter_proportionality(self) -> None:
         """
@@ -127,6 +137,42 @@ class TestSympodialClamping(unittest.TestCase):
             err_msg="Agents outside epsilon_clamp threshold were incorrectly displaced."
         )
 
+    def test_invalid_inputs_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            apply_sympodial_clamping(
+                np.zeros((2, 2)), np.zeros(2), epsilon_clamp=-1.0
+            )
+        with self.assertRaises(ValueError):
+            apply_sympodial_clamping(
+                np.zeros((2, 2)), np.zeros(3), epsilon_clamp=1.0
+            )
+
+    def test_equal_fitness_and_duplicate_agents_repel(self) -> None:
+        positions = np.array([[0.0, 0.0], [0.0, 0.0]], dtype=np.float64)
+        fitness = np.array([1.0, 1.0], dtype=np.float64)
+        updated = apply_sympodial_clamping(
+            positions, fitness, epsilon_clamp=1.0, eta=0.5
+        )
+        self.assertFalse(np.allclose(updated[0], updated[1]))
+        self.assertTrue(np.all(np.isfinite(updated)))
+
+    def test_symmetric_repulsion_moves_both_agents(self) -> None:
+        positions = np.array([[0.0, 0.0], [0.5, 0.0]], dtype=np.float64)
+        fitness = np.zeros(2, dtype=np.float64)
+        updated = apply_sympodial_clamping(
+            positions, fitness, epsilon_clamp=1.0, eta=0.2, symmetric=True
+        )
+        self.assertLess(updated[0, 0], 0.0)
+        self.assertGreater(updated[1, 0], 0.5)
+
+    def test_repulsion_displacement_is_bounded(self) -> None:
+        positions = np.array([[0.0, 0.0], [1e-9, 0.0]], dtype=np.float64)
+        fitness = np.array([0.0, 1.0], dtype=np.float64)
+        updated = apply_sympodial_clamping(
+            positions, fitness, epsilon_clamp=1.0, eta=0.25
+        )
+        self.assertLessEqual(abs(updated[1, 0] - positions[1, 0]), 0.25 + 1e-12)
+
     def test_single_agent_edge_case(self) -> None:
         """
         Swarm of size N=1 must return an identical copy without indexing errors.
@@ -199,6 +245,21 @@ class TestCulmAbortion(unittest.TestCase):
         
         np.testing.assert_array_equal(new_counters, np.array([3, 0, 0]))
         self.assertFalse(np.any(aborted_mask), "No agent should be aborted before max_stagnation_steps.")
+
+    def test_invalid_inputs_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            apply_culm_abortion(
+                positions=np.zeros((2, 2)),
+                current_fitness=np.zeros(2),
+                previous_fitness=np.zeros(2),
+                states=np.array([0, 2]),
+                stagnation_counters=np.zeros(2, dtype=int),
+                global_best_position=np.zeros(2),
+                tau_stagnation=1e-3,
+                max_stagnation_steps=2,
+                bounds=(-1.0, 1.0),
+                rng=self.rng,
+            )
 
     def test_abortion_trigger_and_reallocation(self) -> None:
         """

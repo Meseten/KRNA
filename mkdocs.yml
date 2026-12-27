@@ -1,0 +1,21 @@
+site_name: KRNA / SKROA Documentation
+site_description: Documentation for the Kawayan Rhizome Network Algorithm and SKROA optimizer.
+repo_url: https://github.com/Meseten/KRNA
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+theme:
+  name: mkdocs
+  nav_style: primary
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Algorithm: algorithm.md
+  - Benchmarks: benchmarks.md
+  - API Reference: api.md
+  - Changelog: changelog.md
+markdown_extensions:
+  - toc:
+      permalink: true
+  - tables
+  - fenced_code

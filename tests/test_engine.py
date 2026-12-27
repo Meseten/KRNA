@@ -7,11 +7,13 @@ boundary/shape validation.
 """
 
 from __future__ import annotations
+
 import unittest
+
 import numpy as np
 
-from krna import SKROA
-from krna.benchmarks import rastrigin, ackley, rosenbrock
+from krna import PSO, SKROA
+from krna.benchmarks import ackley, rastrigin, rosenbrock
 
 
 class TestSKROAEngine(unittest.TestCase):
@@ -108,12 +110,120 @@ class TestSKROAEngine(unittest.TestCase):
             seed=11,
         )
         res = opt.optimize()
-        for key in ("g_best_pos", "g_best_fit", "convergence_curve", "exec_time_ms", "total_aborts"):
+        for key in (
+            "g_best_pos",
+            "g_best_fit",
+            "convergence_curve",
+            "exec_time_ms",
+            "total_aborts",
+            "total_evals",
+        ):
             self.assertIn(key, res)
         self.assertEqual(res["g_best_pos"].shape, (4,))
         self.assertEqual(res["convergence_curve"].shape, (20,))
         self.assertFalse(np.any(np.isnan(res["convergence_curve"])))
         self.assertGreaterEqual(res["exec_time_ms"], 0.0)
+
+
+class TestPSOEngine(unittest.TestCase):
+    """PSO must follow the same validation and result contract as SKROA."""
+
+    def test_constructor_rejects_invalid_configuration(self) -> None:
+        with self.assertRaises(ValueError):
+            PSO(evaluator=rastrigin, bounds=(-1.0, 1.0), dim=0)
+        with self.assertRaises(ValueError):
+            PSO(evaluator=rastrigin, bounds=(1.0, -1.0), dim=3)
+        with self.assertRaises(ValueError):
+            PSO(evaluator=rastrigin, bounds=(-1.0, 1.0), dim=3, w_max=0.4, w_min=0.9)
+        with self.assertRaises(ValueError):
+            PSO(evaluator=rastrigin, bounds=(-1.0, 1.0), dim=3, c1=-1.0)
+
+    def test_result_contract(self) -> None:
+        opt = PSO(
+            evaluator=ackley,
+            bounds=(-32.768, 32.768),
+            dim=4,
+            n_agents=10,
+            max_iters=20,
+            seed=11,
+        )
+        res = opt.optimize()
+        for key in (
+            "g_best_pos",
+            "g_best_fit",
+            "convergence_curve",
+            "exec_time_ms",
+            "total_aborts",
+            "total_evals",
+        ):
+            self.assertIn(key, res)
+        self.assertEqual(res["g_best_pos"].shape, (4,))
+        self.assertEqual(res["convergence_curve"].shape, (20,))
+        self.assertEqual(res["total_evals"], 10 * 20)
+
+    def test_reproducible_with_same_seed(self) -> None:
+        def run() -> np.ndarray:
+            opt = PSO(
+                evaluator=rastrigin,
+                bounds=(-5.12, 5.12),
+                dim=5,
+                n_agents=20,
+                max_iters=30,
+                seed=123,
+            )
+            return opt.optimize()["convergence_curve"]
+
+        np.testing.assert_array_equal(run(), run())
+
+    def test_skroa_repeated_optimize_resets_eval_counter(self) -> None:
+        opt = SKROA(
+            evaluator=rastrigin,
+            bounds=(-5.12, 5.12),
+            dim=3,
+            n_agents=8,
+            max_iters=5,
+            seed=2,
+        )
+        first = opt.optimize()
+        second = opt.optimize()
+        self.assertEqual(first["total_evals"], second["total_evals"])
+        self.assertTrue(np.isfinite(second["g_best_fit"]))
+
+    def test_non_callable_evaluator_rejected(self) -> None:
+        with self.assertRaises(TypeError):
+            SKROA(evaluator="not-callable", bounds=(0.0, 1.0), dim=2)  # type: ignore[arg-type]
+
+    def test_non_finite_fitness_rejected(self) -> None:
+        opt = SKROA(
+            evaluator=lambda X: np.full(len(X), np.nan),
+            bounds=(0.0, 1.0),
+            dim=2,
+            n_agents=4,
+            max_iters=2,
+            seed=1,
+        )
+        with self.assertRaises(ValueError):
+            opt.optimize()
+
+    def test_hyperparameter_validation(self) -> None:
+        with self.assertRaises(ValueError):
+            SKROA(evaluator=rastrigin, bounds=(0.0, 1.0), dim=2, levy_beta=2.5)
+        with self.assertRaises(ValueError):
+            SKROA(
+                evaluator=rastrigin,
+                bounds=(0.0, 1.0),
+                dim=2,
+                inertia_max=0.4,
+                inertia_min=0.9,
+            )
+        for bad_fraction in (0.0, -0.1, 1.5, float("nan")):
+            with self.assertRaises(ValueError):
+                SKROA(
+                    evaluator=rastrigin,
+                    bounds=(0.0, 1.0),
+                    dim=2,
+                    max_exploit_fraction=bad_fraction,
+                )
 
 
 class TestBenchmarkFunctions(unittest.TestCase):
@@ -159,9 +269,9 @@ class TestSKROAAblationToggles(unittest.TestCase):
         self.assertGreater(self._run()["total_aborts"], 0)
 
     def test_no_biphasic_makes_whole_swarm_explore(self) -> None:
-        """Without the split, no gradients are probed: exactly N x iters evals."""
+        """Without the split, no gradients are probed: initial batch + iters moves."""
         biphasic_off = self._run(use_biphasic=False)
-        self.assertEqual(biphasic_off["total_evals"], 20 * 30)
+        self.assertEqual(biphasic_off["total_evals"], 20 * 31)
         self.assertGreater(self._run()["total_evals"], biphasic_off["total_evals"])
 
     def test_results_reproducible_under_toggles(self) -> None:
@@ -174,6 +284,11 @@ class TestSKROAAblationToggles(unittest.TestCase):
         combo = self._run(use_biphasic=False, use_clamping=False, use_culm_abortion=False)
         self.assertTrue(np.isfinite(combo["g_best_fit"]))
         self.assertEqual(combo["total_aborts"], 0)
+
+    def test_exploit_cap_limits_gradient_probes(self) -> None:
+        """Default cap keeps only 10% of the swarm exploiting (20 -> 2)."""
+        res = self._run(use_culm_abortion=False)
+        self.assertEqual(res["total_evals"], 20 + 30 * (20 + 2 * 5))
 
 
 if __name__ == "__main__":

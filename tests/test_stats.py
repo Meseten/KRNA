@@ -6,10 +6,19 @@ analytical values, hand-computable cases, and (when available) scipy itself.
 """
 
 from __future__ import annotations
+
 import unittest
+
 import numpy as np
 
-from krna.stats import wilcoxon_rank_sum, bonferroni_correct, cohens_r
+from krna.stats import (
+    bonferroni_correct,
+    chi2_sf,
+    cohens_r,
+    friedman_test,
+    holm_correct,
+    wilcoxon_rank_sum,
+)
 
 
 def _sample_with_noise(rng: np.random.Generator, n: int, loc: float) -> np.ndarray:
@@ -74,11 +83,35 @@ class TestWilcoxonRankSum(unittest.TestCase):
         self.assertEqual(result.u_statistic, 0.0)
         self.assertLess(result.p_value, 0.001)
 
-    def test_minimum_sample_size_enforced(self) -> None:
-        with self.assertRaises(ValueError):
-            wilcoxon_rank_sum(np.ones(7), np.ones(10))
+    def test_empty_sample_rejected(self) -> None:
         with self.assertRaises(ValueError):
             wilcoxon_rank_sum([], np.ones(10))
+
+    def test_small_sample_uses_exact_test(self) -> None:
+        result = wilcoxon_rank_sum(np.arange(1, 8), np.arange(8, 18))
+        self.assertEqual(result.method, "exact")
+        self.assertGreaterEqual(result.p_value, 0.0)
+        self.assertLessEqual(result.p_value, 1.0)
+
+    def test_non_finite_values_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            wilcoxon_rank_sum(np.array([1.0, np.nan, 2.0]), np.arange(1, 4))
+
+    def test_alpha_controls_significance(self) -> None:
+        strict = wilcoxon_rank_sum(np.arange(1, 9), np.arange(9, 17), alpha=1e-6)
+        relaxed = wilcoxon_rank_sum(np.arange(1, 9), np.arange(9, 17), alpha=0.01)
+        self.assertEqual(strict.alpha, 1e-6)
+        self.assertFalse(strict.is_significant)
+        self.assertEqual(relaxed.alpha, 0.01)
+        self.assertTrue(relaxed.is_significant)
+        default_result = wilcoxon_rank_sum(np.arange(1, 9), np.arange(9, 17))
+        self.assertEqual(default_result.alpha, 0.05)
+
+    def test_alpha_validation(self) -> None:
+        with self.assertRaises(ValueError):
+            wilcoxon_rank_sum(np.arange(1, 9), np.arange(9, 17), alpha=0.0)
+        with self.assertRaises(ValueError):
+            wilcoxon_rank_sum(np.arange(1, 9), np.arange(9, 17), alpha=1.0)
 
     def test_matches_scipy_when_available(self) -> None:
         """Cross-check against scipy.stats.mannwhitneyu (asymptotic, ties)."""
@@ -107,6 +140,40 @@ class TestBonferroni(unittest.TestCase):
     def test_invalid_family_size(self) -> None:
         with self.assertRaises(ValueError):
             bonferroni_correct([0.1], num_comparisons=0)
+        with self.assertRaises(ValueError):
+            bonferroni_correct([1.5])
+
+
+class TestFriedmanAndHolm(unittest.TestCase):
+
+    def test_holm_correct_monotone_and_capped(self) -> None:
+        adjusted = holm_correct([0.01, 0.04, 0.03])
+        np.testing.assert_allclose(adjusted, [0.03, 0.06, 0.06])
+        self.assertTrue(np.all(adjusted <= 1.0))
+
+    def test_holm_rejects_invalid_p(self) -> None:
+        with self.assertRaises(ValueError):
+            holm_correct([-0.1])
+
+    def test_chi2_sf_known_values(self) -> None:
+        # Median of chi-square with 2 df is 2 ln 2, so P(X >= 2 ln 2) = 0.5.
+        self.assertAlmostEqual(chi2_sf(2.0 * np.log(2.0), 2), 0.5, places=6)
+        self.assertAlmostEqual(chi2_sf(0.0, 3), 1.0)
+
+    def test_friedman_detects_consistent_ranking(self) -> None:
+        scores = np.array([
+            [1.0, 1.1, 0.9, 1.0],
+            [5.0, 5.2, 4.8, 5.1],
+            [9.0, 9.1, 8.8, 9.0],
+        ])
+        result = friedman_test(scores)
+        self.assertTrue(result.is_significant)
+        self.assertEqual(result.degrees_of_freedom, 2)
+        np.testing.assert_allclose(result.average_ranks, [1.0, 2.0, 3.0])
+
+    def test_friedman_validates_shape(self) -> None:
+        with self.assertRaises(ValueError):
+            friedman_test(np.ones((1, 4)))
 
 
 class TestCohensR(unittest.TestCase):
@@ -125,6 +192,10 @@ class TestCohensR(unittest.TestCase):
         r = cohens_r(x, y)
         self.assertGreater(r, 0.5)  # "large" threshold
         self.assertLessEqual(r, 1.0)
+
+    def test_non_finite_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            cohens_r([1.0, np.inf], [1.0, 2.0])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,99 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-27
+
+### Added
+
+- Rhizome Network swarm memory in SKROA: per-agent personal best, global-best
+  attraction, linearly decaying inertia, and clamped velocity. Exploiters add
+  Adam-scaled, bounds-aware finite-difference gradient descent to the velocity
+  with a learning rate that decays quadratically to zero and jitter that decays
+  to zero; explorers add decaying Lévy flights with configurable `levy_beta`.
+- Adaptive exploration/exploitation split: with `delta_threshold=None`, the
+  exploit quantile grows from 25% to 75% across the budget, and the exploiter
+  count is capped by `max_exploit_fraction` (default `0.1`) to limit gradient
+  probe cost.
+- Relative (scale-invariant) Culm-Abortion stagnation threshold; span-scaled
+  Sympodial Clamping distance.
+- Bounded, distance-based clamping math with tie handling, coincident-agent
+  separation, optional symmetric repulsion, and squared-distance memory
+  reduction (no `N x N x D` tensor).
+- MO-SKROA: signed+positive weighted scalarization, exploit cap, symmetric
+  clamping (no index bias), archive deduplication and crowding-distance
+  truncation, and NaN rejection.
+- `krna.mo_metrics`: `hypervolume_2d`, `inverted_generational_distance`;
+  `zdt1_pareto_front`, `zdt2_pareto_front` reference fronts; printed by
+  `krna mo-benchmark`.
+- Statistics: exact small-sample Mann-Whitney via `method="auto"/"exact"`,
+  signed `z_statistic`, direct `cohens_r` computation, `holm_correct`,
+  `friedman_test`, and `chi2_sf`.
+- ML tuner: `task` auto-detection (StratifiedKFold vs KFold); classification
+  scores accuracy and regression scores R² (`scoring="r2"`); `INVALID_FITNESS`
+  penalty raised to `1e6` so it stays worse than any valid error; result adds
+  `best_score` and `score_metric`, reports `best_accuracy_percent` only for
+  classification, and returns `best_estimator` refit on all data; `log_float`
+  requires `min > 0`; `skroa_kwargs` override and `verbose`.
+- README: 30-trial iteration-matched and evaluation-matched SKROA vs PSO
+  tables, committed comparison figure (`docs/benchmark_comparison.png`), use
+  cases, and an explicit limitations section.
+- Benchmark tests for SciPy-DE evaluation counting and CMA-ES tracking;
+  CMA-ES now tracks the all-time best across generations; SciPy-DE counts
+  evaluations and records a per-generation convergence curve; PSO no longer
+  double-evaluates the initial swarm.
+- Extended classic benchmark suite (`sphere`, `griewank`, `levy`, `schwefel`,
+  `styblinski_tang`) plus committed extended and held-out equal-evaluation
+  tables against PSO, SciPy-DE, and CMA-ES (10 trials, D=10).
+- MO-SKROA ablation toggles `use_clamping` and `use_gradient`; 5-trial ZDT1/ZDT2
+  comparison against a random-search baseline and both ablations
+  (`docs/mo_comparison.csv`, `examples/mo_benchmark_comparison.py`).
+- ML tuner benchmark against `RandomizedSearchCV` and `GridSearchCV` on a
+  small breast-cancer SVM task (`examples/ml_tuner_benchmark.py`).
+- MkDocs documentation site (`mkdocs.yml`, `docs/` pages) with a GitHub Pages
+  deploy workflow; `examples/` directory with quickstart, ML tuning, MO
+  comparison, and ML benchmark scripts.
+- Developer tooling: Ruff lint, mypy type check, and coverage gate (80% fail
+  threshold) in `pyproject.toml` and CI; tests for the benchmark/ablation and
+  sensitivity suites, CLI paths, extended functions, and MO ablations.
+
+### Fixed
+
+- Non-finite fitness/objective values are rejected by SKROA, PSO, MO-SKROA,
+  archive updates, and statistics instead of silently corrupting results.
+- Operator validation accepts NumPy scalars and rejects booleans and
+  non-integer step counts.
+- `requirements.txt` lists the optional SciPy and CMA-ES benchmark packages.
+
+## [1.1.0] - 2026-12-26
+
+### Added
+
+- `krna.types`: public typing contracts (`Evaluator`, `Bounds`,
+  `OptimizationResult`, `MultiObjectiveResult`, `MLTuningResult`) and a
+  `krna/py.typed` marker; package classifier `Typing :: Typed`.
+- Shared validation layer (`krna._validation`) used by SKROA, MO-SKROA, and PSO,
+  plus a counting evaluator that resets at the start of each `optimize()` call.
+- PSO now validates its configuration, checks evaluator output shapes, and
+  reports `total_evals`, matching the SKROA result contract.
+- MO-SKROA now validates its configuration and evaluator shape, resets its
+  archive between runs, and reports `total_evals`.
+- CLI: `--version` flag, `krna sensitivity` command, positive-integer argument
+  checking, and clear errors when optional dependencies are missing.
+- Packaging extras `krna[bench]` (SciPy, CMA-ES) and `krna[dev]`; project
+  changelog URL.
+- Algorithm explainer: formal problem statement, complexity table, termination
+  rules, and provenance section (`algorithms/SKROA.md`).
+
+### Fixed
+
+- `wilcoxon_rank_sum(..., alpha=...)` now respects `alpha` in
+  `RankSumResult.is_significant` (previously hardcoded to 0.05).
+- `bonferroni_correct` validates that p-values are finite and in `[0, 1]`.
+- Input validation added across operators, gradients, archive updates, ML
+  tuner data/folds, benchmark suite budgets, and sensitivity sweeps.
+- `SKROA.optimize()` resets its evaluation counter so repeated runs report
+  per-run `total_evals` and abort counts as plain Python `int`.
+
 ## [1.0.2] - 2026-09-18
 
 ### Added

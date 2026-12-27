@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SKROA Enterprise Execution Pipeline
-# Target Environment: Zorin OS / Ubuntu Linux x86_64
+# KRNA / SKROA Local Verification and Benchmark Pipeline
+# Target Environment: Linux / macOS shell with bash
 # ==============================================================================
 
 set -euo pipefail
@@ -26,7 +26,7 @@ mkdir -p results/logs results/plots
 echo "[INFO] Running KRNA Unit Testing Suite..."
 python3 -m unittest discover -s tests -p "test_*.py" -v
 
-echo "[INFO] Launching Head-to-Head SKROA vs. PSO Benchmarking Suite..."
+echo "[INFO] Launching SKROA Benchmarking Suite (arguments are forwarded)..."
 python3 -m krna.cli benchmark "$@"
 
 echo "[SUCCESS] Pipeline execution complete. Check results/logs/ and results/plots/."

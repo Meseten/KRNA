@@ -9,11 +9,14 @@ Outputs a parameter matrix to CSV and a color-mapped heatmap to the plots direct
 """
 
 from __future__ import annotations
-import os
+
 import csv
+import os
 import time
+
 import numpy as np
 
+from krna._validation import validate_positive_int
 from krna.benchmarks import get_benchmark
 from krna.skroa import SKROA
 
@@ -30,6 +33,10 @@ def execute_sensitivity_sweep(
     """
     Runs a grid search over SKROA's unique hyperparameters and generates telemetry.
     """
+    dim = validate_positive_int("dim", dim)
+    n_agents = validate_positive_int("n_agents", n_agents)
+    max_iters = validate_positive_int("max_iters", max_iters)
+    num_trials = validate_positive_int("num_trials", num_trials)
     os.makedirs(output_logs_dir, exist_ok=True)
     os.makedirs(output_plots_dir, exist_ok=True)
     
@@ -146,7 +153,7 @@ def execute_sensitivity_sweep(
     for i in range(n_tau):
         for j in range(n_eps):
             fit_val = mean_fitness_matrix[i, j]
-            norm_val = cax.norm(fit_val)
+            norm_val = float(cax.norm(fit_val))  # type: ignore[arg-type]
             text_color = "black" if np.isfinite(norm_val) and norm_val > 0.5 else "white"
             annotation = f"{fit_val:.2f}\n({mean_aborts_matrix[i, j]:.0f} aborts)"
             ax.text(j, i, annotation, ha="center", va="center", color=text_color, fontsize=9)

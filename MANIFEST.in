@@ -4,5 +4,6 @@ include CHANGELOG.md
 include CONTRIBUTING.md
 include requirements.txt
 include run.sh
+include krna/py.typed
 recursive-include algorithms *.md
 recursive-include tests *.py

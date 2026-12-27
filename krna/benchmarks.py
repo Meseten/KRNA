@@ -16,18 +16,21 @@ plots to results/plots/.
 """
 
 from __future__ import annotations
+
 import csv
-import math
 import os
 import time
 import tracemalloc
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
+
 import numpy as np
 
-from krna.skroa import SKROA
+from krna._validation import validate_positive_int
 from krna.baselines import PSO
-from krna.stats import wilcoxon_rank_sum, cohens_r
+from krna.skroa import SKROA
+from krna.stats import cohens_r, wilcoxon_rank_sum
+from krna.types import OptimizationResult
 
 try:  # Optional opponents — degrade gracefully when absent
     from scipy.optimize import differential_evolution
@@ -55,12 +58,14 @@ class BenchmarkFunction:
         bounds: Tuple of (lower_bound, upper_bound) valid across all dimensions.
         global_optimum_coords: Function generating known optimum coords for dim D.
         global_optimum_fitness: Known minimum objective value.
+        plot_bounds: Optional narrowed bounds for the 3D surface plot.
     """
     name: str
     evaluator: Callable[[np.ndarray], np.ndarray]
     bounds: tuple[float, float]
     global_optimum_coords: Callable[[int], np.ndarray]
     global_optimum_fitness: float
+    plot_bounds: tuple[float, float] | None = None
 
 
 def _ensure_2d(x: np.ndarray) -> tuple[np.ndarray, bool]:
@@ -119,6 +124,62 @@ def rosenbrock(x: np.ndarray) -> np.ndarray:
     return fitness[0] if was_1d else fitness
 
 
+def sphere(x: np.ndarray) -> np.ndarray:
+    """Vectorized Sphere function: f(x) = sum(x_i^2)."""
+    arr, was_1d = _ensure_2d(np.asarray(x, dtype=np.float64))
+    fitness = np.sum(arr**2, axis=1)
+    return fitness[0] if was_1d else fitness
+
+
+def griewank(x: np.ndarray) -> np.ndarray:
+    """Vectorized Griewank function with product cosine term."""
+    arr, was_1d = _ensure_2d(np.asarray(x, dtype=np.float64))
+    dim = arr.shape[1]
+    idx = np.sqrt(np.arange(1, dim + 1, dtype=np.float64))
+    fitness = np.sum(arr**2, axis=1) / 4000.0 - np.prod(
+        np.cos(arr / idx), axis=1
+    ) + 1.0
+    return fitness[0] if was_1d else fitness
+
+
+def levy(x: np.ndarray) -> np.ndarray:
+    """Vectorized Levy function; global minimum 0 at x = 1."""
+    arr, was_1d = _ensure_2d(np.asarray(x, dtype=np.float64))
+    w = 1.0 + (arr - 1.0) / 4.0
+    term1 = np.sin(np.pi * w[:, 0]) ** 2
+    term3 = (w[:, -1] - 1.0) ** 2 * (
+        1.0 + np.sin(2.0 * np.pi * w[:, -1]) ** 2
+    )
+    if arr.shape[1] > 1:
+        wm = w[:, :-1]
+        term2 = np.sum(
+            (wm - 1.0) ** 2
+            * (1.0 + 10.0 * np.sin(np.pi * wm + 1.0) ** 2),
+            axis=1,
+        )
+    else:
+        term2 = np.zeros(arr.shape[0], dtype=np.float64)
+    fitness = term1 + term2 + term3
+    return fitness[0] if was_1d else fitness
+
+
+def schwefel(x: np.ndarray) -> np.ndarray:
+    """Vectorized Schwefel function; minimum 0 near x_i = 420.968746."""
+    arr, was_1d = _ensure_2d(np.asarray(x, dtype=np.float64))
+    dim = arr.shape[1]
+    fitness = 418.9828872724337 * dim - np.sum(
+        arr * np.sin(np.sqrt(np.abs(arr))), axis=1
+    )
+    return fitness[0] if was_1d else fitness
+
+
+def styblinski_tang(x: np.ndarray) -> np.ndarray:
+    """Vectorized Styblinski-Tang function; minimum near x_i = -2.903534."""
+    arr, was_1d = _ensure_2d(np.asarray(x, dtype=np.float64))
+    fitness = 0.5 * np.sum(arr**4 - 16.0 * arr**2 + 5.0 * arr, axis=1)
+    return fitness[0] if was_1d else fitness
+
+
 # ==============================================================================
 # BENCHMARK REGISTRY
 # ==============================================================================
@@ -136,7 +197,8 @@ ACKLEY_BENCHMARK = BenchmarkFunction(
     evaluator=ackley,
     bounds=(-32.768, 32.768),
     global_optimum_coords=lambda dim: np.zeros(dim, dtype=np.float64),
-    global_optimum_fitness=0.0
+    global_optimum_fitness=0.0,
+    plot_bounds=(-10.0, 10.0),
 )
 
 ROSENBROCK_BENCHMARK = BenchmarkFunction(
@@ -147,10 +209,58 @@ ROSENBROCK_BENCHMARK = BenchmarkFunction(
     global_optimum_fitness=0.0
 )
 
+SPHERE_BENCHMARK = BenchmarkFunction(
+    name="Sphere",
+    evaluator=sphere,
+    bounds=(-5.0, 5.0),
+    global_optimum_coords=lambda dim: np.zeros(dim, dtype=np.float64),
+    global_optimum_fitness=0.0,
+)
+GRIEWANK_BENCHMARK = BenchmarkFunction(
+    name="Griewank",
+    evaluator=griewank,
+    bounds=(-600.0, 600.0),
+    global_optimum_coords=lambda dim: np.zeros(dim, dtype=np.float64),
+    global_optimum_fitness=0.0,
+    plot_bounds=(-10.0, 10.0),
+)
+LEVY_BENCHMARK = BenchmarkFunction(
+    name="Levy",
+    evaluator=levy,
+    bounds=(-10.0, 10.0),
+    global_optimum_coords=lambda dim: np.ones(dim, dtype=np.float64),
+    global_optimum_fitness=0.0,
+    plot_bounds=(-10.0, 10.0),
+)
+SCHWEFEL_BENCHMARK = BenchmarkFunction(
+    name="Schwefel",
+    evaluator=schwefel,
+    bounds=(-500.0, 500.0),
+    global_optimum_coords=lambda dim: np.full(
+        dim, 420.968746359982025, dtype=np.float64
+    ),
+    global_optimum_fitness=0.0,
+    plot_bounds=(-500.0, 500.0),
+)
+STYBLINSKI_TANG_BENCHMARK = BenchmarkFunction(
+    name="Styblinski-Tang",
+    evaluator=styblinski_tang,
+    bounds=(-5.0, 5.0),
+    global_optimum_coords=lambda dim: np.full(
+        dim, -2.903534027771177, dtype=np.float64
+    ),
+    global_optimum_fitness=-39.16616570377142,
+)
+
 _BENCHMARK_CATALOG: dict[str, BenchmarkFunction] = {
     "rastrigin": RASTRIGIN_BENCHMARK,
     "ackley": ACKLEY_BENCHMARK,
     "rosenbrock": ROSENBROCK_BENCHMARK,
+    "sphere": SPHERE_BENCHMARK,
+    "griewank": GRIEWANK_BENCHMARK,
+    "levy": LEVY_BENCHMARK,
+    "schwefel": SCHWEFEL_BENCHMARK,
+    "styblinski_tang": STYBLINSKI_TANG_BENCHMARK,
 }
 
 
@@ -199,7 +309,7 @@ def run_one(
     max_iters: int,
     seed: int,
     skroa_kwargs: dict | None = None,
-) -> dict:
+) -> OptimizationResult:
     """
     Runs one optimization trial with the named algorithm and normalizes the
     result to the common telemetry signature:
@@ -209,6 +319,8 @@ def run_one(
     counted_eval = _make_eval_counting_evaluator(evaluator, counter)
 
     start_time = time.perf_counter()
+    res: OptimizationResult
+    optimizer: SKROA | PSO
     if algo_name == "SKROA":
         optimizer = SKROA(
             evaluator=counted_eval,
@@ -237,18 +349,34 @@ def run_one(
         # popsize * dim. Divide the swarm size across dimensions so DE fields
         # the same number of candidate solutions as the swarm algorithms.
         de_bounds = [(bounds[0], bounds[1])] * dim
+        curve: list[float] = []
+
+        def de_objective(z: np.ndarray) -> float:
+            probes = np.asarray(z, dtype=np.float64)[np.newaxis, :]
+            return float(counted_eval(probes)[0])
+
+        def de_callback(intermediate_result: object = None, *args: object) -> None:
+            fun = getattr(intermediate_result, "fun", None)
+            if fun is not None:
+                curve.append(float(fun))
+
         de_result = differential_evolution(
-            lambda z: float(evaluator(np.asarray(z, dtype=np.float64)[np.newaxis, :])[0]),
+            de_objective,
             de_bounds,
             maxiter=max_iters,
             popsize=max(1, n_agents // dim),
             seed=seed,
             polish=False,
+            callback=de_callback,
         )
+        if not curve:
+            curve.append(float(de_result.fun))
+        else:
+            curve.append(float(de_result.fun))
         return {
             "g_best_pos": np.asarray(de_result.x, dtype=np.float64),
             "g_best_fit": float(de_result.fun),
-            "convergence_curve": np.asarray([de_result.fun]),
+            "convergence_curve": np.asarray(curve, dtype=np.float64),
             "exec_time_ms": (time.perf_counter() - start_time) * 1000.0,
             "total_aborts": 0,
             "total_evals": counter["evals"],
@@ -267,27 +395,28 @@ def run_one(
                 "verbose": -9,
             },
         )
-        curve: list[float] = []
-        solutions = es.ask()
-        solutions_fit = evaluator(np.asarray(solutions, dtype=np.float64))
-        counter["evals"] += len(solutions)
-        es.tell(solutions, list(solutions_fit))
-        curve.append(float(np.min(solutions_fit)))
-        for _ in range(max_iters - 1):
+        curve = []
+        best_pos = es.mean.copy()
+        best_fit = float("inf")
+        for step in range(max_iters):
             solutions = es.ask()
-            solutions_fit = evaluator(np.asarray(solutions, dtype=np.float64))
-            counter["evals"] += len(solutions)
+            solutions_arr = np.asarray(solutions, dtype=np.float64)
+            solutions_fit = counted_eval(solutions_arr)
+            step_idx = int(np.argmin(solutions_fit))
+            if float(solutions_fit[step_idx]) < best_fit:
+                best_fit = float(solutions_fit[step_idx])
+                best_pos = solutions_arr[step_idx].copy()
             es.tell(solutions, list(solutions_fit))
-            curve.append(float(np.min(solutions_fit)))
+            curve.append(best_fit)
             if es.stop():
                 break
-        best_idx = int(np.argmin(solutions_fit))
         res = {
-            "g_best_pos": np.asarray(solutions[best_idx], dtype=np.float64),
-            "g_best_fit": float(np.min(solutions_fit)),
-            "convergence_curve": np.asarray(curve),
+            "g_best_pos": np.asarray(best_pos, dtype=np.float64),
+            "g_best_fit": float(best_fit),
+            "convergence_curve": np.asarray(curve, dtype=np.float64),
             "exec_time_ms": (time.perf_counter() - start_time) * 1000.0,
             "total_aborts": 0,
+            "total_evals": counter["evals"],
         }
     else:
         raise KeyError(f"Unknown algorithm '{algo_name}'. Available: {get_available_optimizers()}")
@@ -325,10 +454,10 @@ def generate_3d_surface_plot(benchmark: BenchmarkFunction, output_dir: str) -> N
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from mpl_toolkits.mplot3d import Axes3D  # noqa: F401 (Registers 3D projection)
-    low, high = benchmark.bounds
-    # Prevent excessive range visual clipping on Ackley
-    plot_low = max(low, -10.0) if benchmark.name == "Ackley" else low
-    plot_high = min(high, 10.0) if benchmark.name == "Ackley" else high
+    if benchmark.plot_bounds is not None:
+        plot_low, plot_high = benchmark.plot_bounds
+    else:
+        plot_low, plot_high = benchmark.bounds
 
     grid_size = 80
     x = np.linspace(plot_low, plot_high, grid_size)
@@ -414,7 +543,7 @@ def plot_convergence_grid(
         ax.grid(True, which="both", linestyle=":", alpha=0.6)
         ax.legend(loc="upper right", frameon=True)
 
-    plt.tight_layout(rect=[0, 0.0, 1, 0.94])
+    plt.tight_layout(rect=(0, 0.0, 1, 0.94))
     png_path = os.path.join(output_dir, f"{filename_stem}.png")
     pdf_path = os.path.join(output_dir, f"{filename_stem}.pdf")
     plt.savefig(png_path, dpi=300, bbox_inches="tight")
@@ -444,11 +573,19 @@ def summarize_comparison(
     """
     focal = np.asarray(focal_fits, dtype=np.float64)
     reference = np.asarray(reference_fits, dtype=np.float64)
+    focal_key = focal_name.lower().replace("-", "_")
+    reference_key = reference_name.lower().replace("-", "_")
     out = {
-        f"{focal_name.lower().replace('-', '_')}_median": float(np.median(focal)),
-        f"{reference_name.lower().replace('-', '_')}_median": float(np.median(reference)),
-        f"{focal_name.lower().replace('-', '_')}_mean": float(np.mean(focal)),
-        f"{reference_name.lower().replace('-', '_')}_mean": float(np.mean(reference)),
+        f"{focal_key}_median": (
+            float(np.median(focal)) if focal.size else float("nan")
+        ),
+        f"{reference_key}_median": (
+            float(np.median(reference)) if reference.size else float("nan")
+        ),
+        f"{focal_key}_mean": float(np.mean(focal)) if focal.size else float("nan"),
+        f"{reference_key}_mean": (
+            float(np.mean(reference)) if reference.size else float("nan")
+        ),
         "u_statistic": float("nan"),
         "p_value": float("nan"),
         "effect_size_r": float("nan"),
@@ -484,6 +621,7 @@ def _run_trials(
     skroa_kwargs: dict | None = None,
 ) -> dict:
     """Runs `num_trials` seeded trials of one algorithm on one landscape."""
+    num_trials = validate_positive_int("num_trials", num_trials)
     best_fits = np.zeros(num_trials)
     exec_times = np.zeros(num_trials)
     peak_memories = np.zeros(num_trials)
@@ -544,8 +682,13 @@ def execute_benchmarking_suite(
     requested opponents (default: PSO, SciPy DE, and CMA-ES when installed)
     across Rastrigin, Ackley, and Rosenbrock landscapes.
 
-    Requires >= 8 trials for the Wilcoxon rank-sum comparison.
+    Small trial counts use the exact rank-sum test; >= 8 trials are
+    recommended for stable normal-approximation statistics.
     """
+    dim = validate_positive_int("dim", dim)
+    n_agents = validate_positive_int("n_agents", n_agents)
+    max_iters = validate_positive_int("max_iters", max_iters)
+    num_trials = validate_positive_int("num_trials", num_trials)
     os.makedirs(output_logs_dir, exist_ok=True)
     os.makedirs(output_plots_dir, exist_ok=True)
 
@@ -688,7 +831,7 @@ def execute_ablation_suite(
     """
     Executes an ablation study: reruns SKROA on every landscape with each
     operator disabled in turn and tests each crippled variant against the full
-    algorithm with the Wilcoxon rank-sum test (requires >= 8 trials).
+    algorithm with the Wilcoxon rank-sum test (>= 8 trials recommended).
 
     Variants:
         - No Biphasic: the swarm never splits; every agent explores via Lévy
@@ -701,6 +844,10 @@ def execute_ablation_suite(
     All variants share the same per-trial seeds (1000 + trial), so differences
     between a variant and Full SKROA are paired at the seed level.
     """
+    dim = validate_positive_int("dim", dim)
+    n_agents = validate_positive_int("n_agents", n_agents)
+    max_iters = validate_positive_int("max_iters", max_iters)
+    num_trials = validate_positive_int("num_trials", num_trials)
     os.makedirs(output_logs_dir, exist_ok=True)
     os.makedirs(output_plots_dir, exist_ok=True)
 
